@@ -53,9 +53,8 @@ class BatchInferenceStar:
         """Run multi-view + track inference on a single star batch.
 
         Args:
-            batch: DataLoader batch; must contain ``"indexes"`` (image indices
-                making up the star) and ``"images_change"`` (per-image
-                image-shape rescale info).
+            batch: DataLoader batch including ``"indexes"``, the image
+                indices that make up the star.
             use_dummy_tracks: If ``True``, emit dummy tracks (query points
                 expanded over frames) instead of running the VGGSfM tracker;
                 track outputs are still kept in the result dict (must combine
