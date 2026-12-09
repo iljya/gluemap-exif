@@ -1,7 +1,14 @@
+import argparse
+
+import numpy as np
+import pytest
 import torch
 
 from gluemap.controllers.gluemap_impl import GluemapPipeline
-from gluemap.controllers.star_inference import BatchInferenceStar
+from gluemap.controllers.star_inference import (
+    BatchInferenceStar,
+    StarInferencePipeline,
+)
 from gluemap.utils.load_fn import calculate_image_shapes
 
 
@@ -45,3 +52,51 @@ def test_virtual_tracks_are_restored_once_with_tracker_predictions(monkeypatch):
     pixels = camera_points @ predictions["intrinsics"][0][0].mT
     expected = pixels[..., :2] / pixels[..., 2:]
     torch.testing.assert_close(predictions["tracks_virtual"][0][0], expected)
+
+
+@pytest.mark.parametrize("already_in_model_frame", [False, True])
+def test_star_cache_migration_reprojects_virtual_tracks(
+    tmp_path, already_in_model_frame
+):
+    path = tmp_path / "star_result.pth"
+    expected = torch.tensor([[[[4.0, 6.0]]]])
+    saved_tracks = expected if already_in_model_frame else expected / 2
+    mask = torch.ones(1, 1, 1, dtype=torch.bool)
+    torch.save(
+        {
+            "indexes": [[0]],
+            "points3d_virtual": [torch.tensor([[[4.0, 6.0, 1.0]]])],
+            "extrinsics": [torch.eye(4).view(1, 1, 4, 4)],
+            "intrinsics": [torch.eye(3).view(1, 1, 3, 3)],
+            "tracks_virtual": [saved_tracks],
+            "valid_virtual": [mask],
+        },
+        path,
+    )
+    args = argparse.Namespace(
+        force_load=True, curr_path=str(tmp_path), orientation_mode="NONE"
+    )
+    dataset = argparse.Namespace(
+        images_path=[str(tmp_path)],
+        images_list=["img.jpg"],
+        images_shape_ori=[(48, 64)],
+        quarter_turns_ccw=[0],
+        image_size=518,
+        patch_size=14,
+        force_square=True,
+        stars=[np.array([0])],
+    )
+    pipeline = StarInferencePipeline(args, 1, 0, path.name, device="cpu")
+
+    loaded, _ = pipeline.run(dataset)
+
+    torch.testing.assert_close(loaded["tracks_virtual"][0], expected)
+    torch.testing.assert_close(loaded["valid_virtual"][0], mask)
+    saved = torch.load(path, weights_only=True)
+    assert "cache_key" in saved
+    torch.testing.assert_close(
+        saved["predictions"]["tracks_virtual"][0], expected
+    )
+    args.orientation_mode = "EXIF"
+    loaded, _ = pipeline.run(dataset)
+    torch.testing.assert_close(loaded["tracks_virtual"][0], expected)
